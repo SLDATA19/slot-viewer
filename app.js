@@ -1,4 +1,7 @@
-/* 差枚ビューア v2.2
+/* 差枚ビューア v2.3
+ * v2.3変更（2026-11-29）: 日別詳細から 状態／スタート／前日最終スタート
+ *   の3行を削除（取得側 v9.4 がその3項目の取得をやめたため。
+ *   一覧CSVの12列レイアウト自体は互換のため残り、3列は空欄）。
  * v2.2追加（2026-11-28）: 日別詳細にスランプグラフの再描画
  *   （<ID>_series_all.csv の推移系列から SVG を描く。画像は保存しない）、
  *   機種全体モード（全台合計の日別内訳＝店の出方を見る集計）。
@@ -108,12 +111,9 @@ function detailFromRow(head, c, hasListCols) {
     return i < 0 ? "" : (c[i] || "").trim();
   }
   var o = {
-    status: hasListCols ? col("状態") : "",
     bb: col("BB"), rb: col("RB"), art: col("ART"),
-    start: hasListCols ? col("スタート") : "",
     total: col("総回転数"),
     pbb: col("BB確率"), prb: col("RB確率"), pall: col("合成確率"),
-    prev: hasListCols ? col("前日最終スタート") : "",
     maxh: col("最大持玉")
   };
   return o;
@@ -145,15 +145,14 @@ function parseDetailCsv(text) {
 
 /* 一覧と回収detailのマージ。共有項目（BB/RB/ART/総回転数/確率/最大持玉）は
  * 回収detail側を優先する（回収は検証済みの値で、2026-11-17 のような
- * ラベル不整合のある日でも回収側が正しいため）。状態・スタート・
- * 前日最終スタートは一覧にしか無いので一覧から取る。 */
+ * ラベル不整合のある日でも回収側が正しいため）。v9.4 以降、一覧CSVの
+ * 値もグラフ由来なので、両者が食い違うことは基本的に無い。
+ * 状態・スタート・前日最終スタートは v2.3 で表示をやめた（v9.4 で取得廃止）。 */
 function mergeDetails(listMap, detailMap) {
   var out = {};
   Object.keys(listMap || {}).forEach(function (k) { out[k] = listMap[k]; });
   Object.keys(detailMap || {}).forEach(function (k) {
-    var d = detailMap[k], base = out[k] || {
-      status: "", start: "", prev: ""
-    };
+    var d = detailMap[k], base = out[k] || {};
     ["bb", "rb", "art", "total", "pbb", "prb", "pall", "maxh"].forEach(function (f) {
       if (d[f] !== "" && d[f] != null) base[f] = d[f];
     });
@@ -603,16 +602,13 @@ function renderDay() {
   var h = "<table>";
   if (row) h += line("差枚", fmt(row.v), row.v >= 0 ? "pos" : "neg");
   if (det) {
-    h += line("状態", det.status);
     h += line("BB", det.bb);
     h += line("RB", det.rb);
     h += line("ART", det.art);
-    h += line("スタート", det.start);
     h += line("総回転数", det.total);
     h += line("BB確率", det.pbb);
     h += line("RB確率", det.prb);
     h += line("合成確率", det.pall);
-    h += line("前日最終スタート", det.prev);
     h += line("最大持玉", det.maxh);
   }
   h += "</table>";
