@@ -1,4 +1,9 @@
-/* 差枚ビューア v2.3
+/* 差枚ビューア v2.4
+ * v2.4追加（2026-12-07）: 日別履歴の上に差枚推移グラフ（友達の要望③）。
+ *   上段=累計ライン、下段=日次バー（値域の桁が違うため別スケール）。
+ *   期間が長い場合は自動集計（〜120日は日次、〜900日は7日単位、
+ *   それ以上は30日単位）。グラフの列をタップすると、その区間の
+ *   最終日の詳細を開く。
  * v2.3変更（2026-11-29）: 日別詳細から 状態／スタート／前日最終スタート
  *   の3行を削除（取得側 v9.4 がその3項目の取得をやめたため。
  *   一覧CSVの12列レイアウト自体は互換のため残り、3列は空欄）。
@@ -228,6 +233,81 @@ function graphSvgHtml(g) {
   h += '<circle cx="' + g.endXY[0].toFixed(1) + '" cy="' + g.endXY[1].toFixed(1) + '" r="3.5" fill="#4da3ff"/>' +
     '<text x="' + (g.endXY[0] - 44).toFixed(1) + '" y="' + Math.max(10, g.endXY[1] - 7).toFixed(1) +
     '" font-size="9" fill="#e8eef5">終 ' + fmt(g.finalV) + '</text>';
+  return h + "</svg>";
+}
+
+/* ---- 差枚推移グラフ（v2.4） ----
+ * 日別履歴用: rowsAsc（古い順の {d, v}）から、上段=累計ライン、
+ * 下段=日次バーの2段グラフの幾何情報を作る。期間が長いと日次バーが
+ * 潰れるため、件数で自動集計する（〜120件: 日次 / 〜900件: 7日 /
+ * それ以上: 30日）。バーの値域と累計の値域は桁が違うので別スケール。 */
+function buildTrendGeom(rowsAsc) {
+  if (!rowsAsc || !rowsAsc.length) return null;
+  var n = rowsAsc.length;
+  var B = n <= 120 ? 1 : (n <= 900 ? 7 : 30);
+  var buckets = [], cum = 0;
+  for (var i = 0; i < n; i += B) {
+    var part = rowsAsc.slice(i, i + B), s = 0;
+    part.forEach(function (r) { s += r.v; });
+    cum += s;
+    buckets.push({ sum: s, cum: cum, startD: part[0].d, endD: part[part.length - 1].d });
+  }
+  var W = 340, H = 196, PL = 6, PR = 6;
+  var lineTop = 14, lineH = 92, barTop = 122, barH = 52;
+  var cums = buckets.map(function (b) { return b.cum; });
+  var cMax = Math.max.apply(null, [0].concat(cums));
+  var cMin = Math.min.apply(null, [0].concat(cums));
+  var cRange = (cMax - cMin) || 1;
+  var vMax = cMax + cRange * 0.08, vMin = cMin - cRange * 0.08;
+  function YL(v) { return lineTop + (vMax - v) / (vMax - vMin) * lineH; }
+  var maxAbs = Math.max.apply(null, buckets.map(function (b) { return Math.abs(b.sum); }).concat([1]));
+  var barZero = barTop + barH / 2;
+  function YB(v) { return barZero - v / maxAbs * (barH / 2 - 2); }
+  var iw = W - PL - PR, slot = iw / buckets.length;
+  buckets.forEach(function (b, i) {
+    b.x = PL + i * slot;
+    b.w = slot;
+    b.cx = b.x + slot / 2;
+    b.lineY = YL(b.cum);
+    b.barY = YB(b.sum);
+  });
+  return {
+    buckets: buckets, bucketDays: B, W: W, H: H,
+    lineZeroY: YL(0), barZeroY: barZero, barTop: barTop,
+    cumMax: cMax, cumMin: cMin, maxAbs: maxAbs,
+    points: buckets.map(function (b) { return b.cx.toFixed(1) + "," + b.lineY.toFixed(1); }).join(" ")
+  };
+}
+
+function trendSvgHtml(g) {
+  var h = '<svg viewBox="0 0 ' + g.W + ' ' + g.H + '" style="width:100%;height:auto;display:block;' +
+    'background:#10151d;border-radius:8px;margin-bottom:6px">';
+  // 累計ライン（上段）
+  h += '<line x1="6" y1="' + g.lineZeroY.toFixed(1) + '" x2="' + (g.W - 6) + '" y2="' + g.lineZeroY.toFixed(1) +
+    '" stroke="#ff5c5c" stroke-width="1" stroke-dasharray="4 3"/>' +
+    '<text x="8" y="' + (g.lineZeroY - 4).toFixed(1) + '" font-size="9" fill="#ff5c5c">0</text>';
+  h += '<polyline points="' + g.points + '" fill="none" stroke="#4da3ff" stroke-width="2" stroke-linejoin="round"/>';
+  var last = g.buckets[g.buckets.length - 1];
+  h += '<circle cx="' + last.cx.toFixed(1) + '" cy="' + last.lineY.toFixed(1) + '" r="3.5" fill="#4da3ff"/>';
+  h += '<text x="' + (g.W - 8) + '" y="11" font-size="9" text-anchor="end" fill="#9fb0c3">累計 最高 ' + fmt(g.cumMax) + '</text>';
+  h += '<text x="' + (g.W - 8) + '" y="' + (g.barTop - 4) + '" font-size="9" text-anchor="end" fill="#9fb0c3">最低 ' + fmt(g.cumMin) + '</text>';
+  // 日次バー（下段）
+  h += '<line x1="6" y1="' + g.barZeroY.toFixed(1) + '" x2="' + (g.W - 6) + '" y2="' + g.barZeroY.toFixed(1) +
+    '" stroke="#5a6a7d" stroke-width="1" stroke-dasharray="4 3"/>';
+  g.buckets.forEach(function (b) {
+    var y1 = Math.min(b.barY, g.barZeroY), hh = Math.max(Math.abs(b.barY - g.barZeroY), 1);
+    var bw = Math.max(b.w * 0.64, 1);
+    h += '<rect x="' + (b.cx - bw / 2).toFixed(1) + '" y="' + y1.toFixed(1) + '" width="' + bw.toFixed(1) +
+      '" height="' + hh.toFixed(1) + '" fill="' + (b.sum >= 0 ? "#e0655f" : "#5b8dd9") + '" opacity="0.8"/>';
+  });
+  // 日付ラベル
+  h += '<text x="6" y="' + (g.H - 2) + '" font-size="9" fill="#9fb0c3">' + g.buckets[0].startD + '</text>';
+  h += '<text x="' + (g.W - 6) + '" y="' + (g.H - 2) + '" font-size="9" text-anchor="end" fill="#9fb0c3">' + last.endD + '</text>';
+  // タップ判定（列全体の透明レイヤ。その区間の最終日を開く）
+  g.buckets.forEach(function (b) {
+    h += '<rect class="trendhit" data-d="' + b.endD + '" x="' + b.x.toFixed(1) + '" y="0" width="' + b.w.toFixed(1) +
+      '" height="' + (g.H - 14) + '" fill="transparent"/>';
+  });
   return h + "</svg>";
 }
 
@@ -481,7 +561,15 @@ function renderMachine() {
     heroSub.textContent = state.detailMachine + "番・この期間の合計（" + mine.length + "日分）";
     title.textContent = state.detailMachine + "番の日別履歴";
     if (!mine.length) { list.innerHTML = '<p class="muted">この期間のデータがありません。</p>'; return; }
-    var html = '<table><tr><th>日付</th><th class="num">差枚</th></tr>';
+    var asc = mine.slice().sort(function (a, b) { return a.d < b.d ? -1 : 1; });
+    var tg = buildTrendGeom(asc);
+    var chart = "";
+    if (tg) {
+      chart = trendSvgHtml(tg) +
+        '<p class="muted">上：累計の推移／下：' + (tg.bucketDays === 1 ? "その日の差枚" : tg.bucketDays + "日ごとの合計") +
+        '。グラフをタップすると' + (tg.bucketDays === 1 ? "その日" : "その区間の最終日") + 'の詳細を表示します。</p>';
+    }
+    var html = chart + '<table><tr><th>日付</th><th class="num">差枚</th></tr>';
     mine.forEach(function (r) {
       var dig = dayOf(r.d) % 10;
       var tag = (dig === 1 || dig === 5 || dig === 6) ? '（' + dig + 'のつく日）' : "";
@@ -492,6 +580,11 @@ function renderMachine() {
     list.querySelectorAll("tr.tapday").forEach(function (tr) {
       tr.addEventListener("click", function () {
         openDay(tr.getAttribute("data-m"), tr.getAttribute("data-d"));
+      });
+    });
+    list.querySelectorAll(".trendhit").forEach(function (rc) {
+      rc.addEventListener("click", function () {
+        openDay(state.detailMachine, rc.getAttribute("data-d"));
       });
     });
     return;
@@ -710,6 +803,8 @@ if (typeof module !== "undefined") {
     parseSeriesCsv: parseSeriesCsv,
     modelDailyTotals: modelDailyTotals,
     buildGraphGeom: buildGraphGeom,
+    buildTrendGeom: buildTrendGeom,
+    trendSvgHtml: trendSvgHtml,
     totals: totals,
     summarizeDay: summarizeDay,
     sortTotals: sortTotals,
