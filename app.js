@@ -3,7 +3,7 @@
  *   上段=累計ライン、下段=日次バー（値域の桁が違うため別スケール）。
  *   期間が長い場合は自動集計（〜120日は日次、〜900日は7日単位、
  *   それ以上は30日単位）。グラフの列をタップすると、その区間の
- *   最終日の詳細を開く。
+ *   最終日の詳細を開く。期間に「直近14日」も追加（同じく友達の要望）。
  * v2.3変更（2026-11-29）: 日別詳細から 状態／スタート／前日最終スタート
  *   の3行を削除（取得側 v9.4 がその3項目の取得をやめたため。
  *   一覧CSVの12列レイアウト自体は互換のため残り、3列は空欄）。
@@ -404,6 +404,7 @@ function filteredRows(rows) {
   if (state.period === "today") from = latest;
   else if (state.period === "yesterday") { from = addDays(latest, -1); to = from; }
   else if (state.period === "7d") from = addDays(latest, -6);
+  else if (state.period === "14d") from = addDays(latest, -13);
   else if (state.period === "30d") from = addDays(latest, -29);
   else if (state.period === "custom") {
     from = $("fromDate").value || null;
