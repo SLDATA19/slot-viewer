@@ -1,4 +1,9 @@
-/* 差枚ビューア v2.4
+/* 差枚ビューア v2.5
+ * v2.5追加（2026-12-07）: お気に入り期間（友達の要望④「任意をボタン化」）。
+ *   任意は v2 からボタンだったが、押すたびに開始日・終了日の2回入力が
+ *   必要だった。よく使う任意の範囲を1つ保存して、期間ボタンに
+ *   「★ MM/DD〜MM/DD」として並べる。タップ1回でその範囲が開く。
+ *   保存・削除は localStorage（端末ごと。トークンと同じ仕組み）。
  * v2.4追加（2026-12-07）: 日別履歴の上に差枚推移グラフ（友達の要望③）。
  *   上段=累計ライン、下段=日次バー（値域の桁が違うため別スケール）。
  *   期間が長い場合は自動集計（〜120日は日次、〜900日は7日単位、
@@ -28,6 +33,7 @@
 
 var REPO_CONTENTS = "https://api.github.com/repos/sldata19/slot-data/contents/";
 var TOKEN_KEY = "slotViewerReadToken";
+var PRESET_KEY = "slotViewerPresetPeriod"; // お気に入り期間 {from, to}（端末ごと）
 
 var state = {
   token: null,
@@ -39,6 +45,7 @@ var state = {
   screen: "token",     // token | list | machine
   currentId: null,
   period: "all",
+  preset: null,      // お気に入り期間 {from, to}（保存済みの場合のみ）
   mode: "total",
   digits: {},          // 選択中の末尾数字（空 = 絞り込みなし）
   sortDir: "desc",     // desc = 出てる順 / asc = 出てない順
@@ -410,6 +417,9 @@ function filteredRows(rows) {
     from = $("fromDate").value || null;
     to = $("toDate").value || latest;
   }
+  else if (state.period === "preset" && state.preset) {
+    from = state.preset.from; to = state.preset.to;
+  }
   var digits = Object.keys(state.digits);
   return rows.filter(function (r) {
     if (from && r.d < from) return false;
@@ -710,6 +720,42 @@ function renderDay() {
   $("dayBody").innerHTML = gh + h;
 }
 
+/* ---- お気に入り期間（v2.5）: よく使う任意の範囲を1つ保存し、
+ * 期間ボタンに「★ MM/DD〜MM/DD」として並べる。保存先は localStorage。 ---- */
+function presetLabel(p) {
+  return "★ " + p.from.slice(5).replace("-", "/") + "〜" + p.to.slice(5).replace("-", "/");
+}
+function loadPreset() {
+  try {
+    var raw = localStorage.getItem(PRESET_KEY);
+    if (!raw) return null;
+    var p = JSON.parse(raw);
+    if (p && /^\d{4}-\d{2}-\d{2}$/.test(p.from) && /^\d{4}-\d{2}-\d{2}$/.test(p.to) && p.from <= p.to) return p;
+  } catch (e) {}
+  return null;
+}
+function selectPeriod(btn) {
+  state.period = btn.getAttribute("data-period");
+  state.detailMachine = null;
+  $("periodRow").querySelectorAll("[data-period]").forEach(function (x) {
+    x.classList.toggle("on", x === btn);
+  });
+  $("customRow").style.display = state.period === "custom" ? "" : "none";
+  renderMachine();
+}
+function renderPresetBtn() {
+  var old = $("presetBtn");
+  if (old) old.remove();
+  if (!state.preset) return;
+  var b = document.createElement("button");
+  b.className = "seg"; b.id = "presetBtn";
+  b.setAttribute("data-period", "preset");
+  b.textContent = presetLabel(state.preset);
+  if (state.period === "preset") b.classList.add("on");
+  b.addEventListener("click", function () { selectPeriod(b); });
+  $("periodRow").appendChild(b);
+}
+
 function refreshMachineDate() {
   var rows = currentRows();
   state.latestDate = rows.length
@@ -735,16 +781,36 @@ function init() {
   }
 
   $("periodRow").querySelectorAll("[data-period]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      state.period = btn.getAttribute("data-period");
-      state.detailMachine = null;
-      $("periodRow").querySelectorAll("[data-period]").forEach(function (x) {
-        x.classList.toggle("on", x === btn);
-      });
-      $("customRow").style.display = state.period === "custom" ? "" : "none";
-      renderMachine();
-    });
+    btn.addEventListener("click", function () { selectPeriod(btn); });
   });
+
+  // お気に入り期間（v2.5）: 任意の開始日・終了日を保存して ★ ボタン化
+  $("savePresetBtn").addEventListener("click", function () {
+    var from = $("fromDate").value, to = $("toDate").value;
+    if (!from || !to || from > to) {
+      $("presetMsg").textContent = "開始日と終了日を両方入れてください（開始日≦終了日）。";
+      return;
+    }
+    state.preset = { from: from, to: to };
+    try { localStorage.setItem(PRESET_KEY, JSON.stringify(state.preset)); } catch (e) {}
+    $("presetMsg").textContent = "お気に入りに保存しました。期間ボタンに ★ が並びます。";
+    renderPresetBtn();
+  });
+  $("clearPresetBtn").addEventListener("click", function () {
+    state.preset = null;
+    try { localStorage.removeItem(PRESET_KEY); } catch (e) {}
+    if (state.period === "preset") {
+      state.period = "all";
+      $("periodRow").querySelectorAll("[data-period]").forEach(function (x) {
+        x.classList.toggle("on", x.getAttribute("data-period") === "all");
+      });
+    }
+    $("presetMsg").textContent = "お気に入りを消しました。";
+    renderPresetBtn();
+    renderMachine();
+  });
+  state.preset = loadPreset();
+  renderPresetBtn();
 
   document.querySelectorAll("[data-mode]").forEach(function (btn) {
     btn.addEventListener("click", function () {
@@ -810,6 +876,8 @@ if (typeof module !== "undefined") {
     summarizeDay: summarizeDay,
     sortTotals: sortTotals,
     sortSingles: sortSingles,
-    crossNo1: crossNo1
+    crossNo1: crossNo1,
+    presetLabel: presetLabel,
+    loadPreset: loadPreset
   };
 }
